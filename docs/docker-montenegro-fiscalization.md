@@ -553,6 +553,33 @@ Pass `invoice_ids` as a comma separated list of hashed ids to export specific in
 
 `subsequent_delivery` is one of `NOINTERNET`, `BOUNDBOOK`, `SERVICE`, `TECHNICALERROR`.
 
+### Proof archive (CIS request and response)
+
+For every fiscalization attempt that received a JIKR, the application stores the exact exchange that the Tax Administration answered:
+
+- the signed `RegisterInvoiceRequest` body, including `ds:Signature`, without the SOAP envelope;
+- the raw HTTP response body, SOAP envelope included, before XML parsing.
+
+Both bodies are stored as binary data and are written to the export unchanged. The archive is not rebuilt or re-signed, so it can be checked later with the Tax Administration's response signature.
+
+```bash
+curl "http://localhost:9080/api/v1/einvoice/montenegro/export_proof" \
+  -H "X-API-TOKEN: $TOKEN" -H "X-API-SECRET: $SECRET" -o montenegro-proof.zip
+```
+
+The archive contains two files per exchange:
+
+```text
+<yyyyMMddHHmmss>_<TCR>_<IIC>_request.xml
+<yyyyMMddHHmmss>_<TCR>_<IIC>_response.xml
+```
+
+A `manifest.txt` records the exported count, filters and SHA-256 of each body. Only the successful attempt is archived. Failed attempts remain in the fiscal journal for diagnostics and are never exported beside a later response.
+
+The export accepts `date_from`, `date_to`, `invoice_id` and `credit_id`. It is company-scoped, restricted to company admins, and limited to 1000 exchanges per archive. The proof archive lives in a separate table from the fiscal log and is not removed by the fiscal log retention command. Run `prove` and `verify` on the exported files locally; the bodies do not need to leave the taxpayer's machine.
+
+This archive is different from the offline delivery export above. The delivery export is for manual submission; the proof archive preserves what was actually sent and received.
+
 ### Fiscal journal export
 
 The fiscal journal is one row per fiscalization attempt, including IIC, JIKR, fiscal number, totals and errors.

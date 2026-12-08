@@ -12,8 +12,6 @@
 
 namespace App\Services\EDocument\Standards\Montenegro;
 
-use DOMDocument;
-use DOMXPath;
 use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\MontenegroFiscalLog;
@@ -21,7 +19,6 @@ use RuntimeException;
 use ZipArchive;
 use App\Services\EDocument\Standards\Montenegro\Enums\DocumentKind;
 use App\Services\EDocument\Standards\Montenegro\Enums\SubseqDelivType;
-use App\Services\EDocument\Standards\Montenegro\Soap\Envelope;
 
 /**
  * MontenegroExporter
@@ -106,7 +103,7 @@ class MontenegroExporter
             iicSignature: $state['iic_signature'] ?? null,
         );
 
-        $xml = (string) $montenegro->getEnvelope();
+        $body = (string) $montenegro->getSignedRequestBody();
 
         // A first export reserves the ordinal, so the fiscal record is persisted
         // to keep the identity stable across repeated exports.
@@ -125,7 +122,7 @@ class MontenegroExporter
             ]);
         }
 
-        return [$this->fileName($montenegro->toLogState()), $this->bodyContent($xml)];
+        return [$this->fileName($montenegro->toLogState()), $body];
     }
 
     /**
@@ -143,30 +140,5 @@ class MontenegroExporter
         $iic = preg_replace('/[^A-Za-z0-9\-_]/', '_', (string) ($state['iic'] ?? 'unknown'));
 
         return $stamp . '_' . $tcr . '_' . $iic . '_request.xml';
-    }
-
-    /**
-     * Specification 3.7.6: only the SOAP Body content is stored, so the
-     * signature stays valid when the file is delivered to the Tax
-     * Administration.
-     */
-    private function bodyContent(string $soapXml): string
-    {
-        $doc = new DOMDocument();
-
-        if (!@$doc->loadXML($soapXml)) {
-            return $soapXml;
-        }
-
-        $xpath = new DOMXPath($doc);
-        $xpath->registerNamespace('soap', Envelope::NS);
-
-        $nodes = $xpath->query('/soap:Envelope/soap:Body/*');
-
-        if ($nodes === false || $nodes->length === 0) {
-            return $soapXml;
-        }
-
-        return $doc->saveXML($nodes->item(0)) ?: $soapXml;
     }
 }

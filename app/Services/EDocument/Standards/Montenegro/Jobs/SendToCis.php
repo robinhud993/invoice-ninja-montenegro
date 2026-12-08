@@ -17,6 +17,7 @@ use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\Credit;
 use App\Models\SystemLog;
+use App\Models\MontenegroFiscalExchange;
 use App\Models\MontenegroFiscalLog;
 use App\Libraries\MultiDB;
 use App\Jobs\Util\SystemLogger;
@@ -97,6 +98,12 @@ class SendToCis implements ShouldQueue
             return;
         }
 
+        // A fiscalized invoice must never be fiscalized again. A queued job may
+        // arrive after the invoice was fiscalized by another worker.
+        if ($this->log_id === null && strlen((string) ($invoice->backup->guid ?? '')) > 0) {
+            return;
+        }
+
         $invoice = $invoice->service()->markSent()->save();
 
         $kind = DocumentKind::tryFrom($this->kind) ?? DocumentKind::CREATE;
@@ -109,6 +116,11 @@ class SendToCis implements ShouldQueue
         );
 
         $log = $this->log_id === null ? null : MontenegroFiscalLog::find($this->log_id);
+
+        if ($log && ($log->jikr ?? '') !== '') {
+            return;
+        }
+
         $state = $log->request_state ?? [];
 
         // A resend must reproduce the original document exactly, so the payment
@@ -151,11 +163,11 @@ class SendToCis implements ShouldQueue
 
         $response = $montenegro->send();
 
-        $this->applyResponse($invoice, $log, $response);
+        $this->applyResponse($invoice, $log, $response, $montenegro);
     }
 
     private function persistLog(
-        Invoice $invoice,
+        Invoice|Credit $invoice,
         Montenegro $montenegro,
         DocumentKind $kind,
         ?CorrectiveReference $corrective,
@@ -225,7 +237,7 @@ class SendToCis implements ShouldQueue
     /**
      * @param array<string, mixed> $response
      */
-    private function applyResponse(Invoice $invoice, MontenegroFiscalLog $log, array $response): void
+    private function applyResponse(Invoice|Credit $invoice, MontenegroFiscalLog $log, array $response, Montenegro $montenegro): void
     {
         if ($response['success'] ?? false) {
             $log->fill([
@@ -237,6 +249,8 @@ class SendToCis implements ShouldQueue
                 'response' => $response,
                 'sent_at' => now(),
             ])->save();
+
+            $this->storeExchange($invoice, $log, $montenegro);
 
             $invoice->backup->guid = (string) $response['jikr'];
             $invoice->backup->e_invoice_status = 'sent';
@@ -274,6 +288,45 @@ class SendToCis implements ShouldQueue
 
             $this->release($delay);
         }
+    }
+
+    /**
+     * Archives the exact signed request and the raw HTTP response for the
+     * attempt that received the JIKR. Failed attempts never reach this method.
+     */
+    private function storeExchange(Invoice|Credit $invoice, MontenegroFiscalLog $log, Montenegro $montenegro): void
+    {
+        $request = (string) $montenegro->getSignedRequestBody();
+        $response = (string) $montenegro->getRawResponseBody();
+
+        if ($request === '' || $response === '') {
+            nlog('MONTENEGRO FISCALIZATION ERROR: exchange bodies missing for log ' . $log->id);
+
+            return;
+        }
+
+        $state = $log->request_state ?? [];
+
+        MontenegroFiscalExchange::firstOrCreate(
+            ['montenegro_fiscal_log_id' => $log->id],
+            [
+                'company_id' => $invoice->company_id,
+                'invoice_id' => $this->entity_type === 'credit' ? null : $invoice->id,
+                'credit_id' => $this->entity_type === 'credit' ? $invoice->id : null,
+                'kind' => $log->kind,
+                'tcr_code' => $state['tcr'] ?? null,
+                'iic' => (string) $log->iic,
+                'jikr' => (string) $log->jikr,
+                'request_uuid' => $log->request_uuid,
+                'response_uuid' => $log->response_uuid,
+                'send_date_time' => $state['send_date_time'] ?? null,
+                'sent_at' => $log->sent_at ?? now(),
+                'request_body' => $request,
+                'response_body' => $response,
+                'request_sha256' => hash('sha256', $request),
+                'response_sha256' => hash('sha256', $response),
+            ]
+        );
     }
 
     /**

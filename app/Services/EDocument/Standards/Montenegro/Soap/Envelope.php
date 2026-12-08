@@ -52,4 +52,18 @@ class Envelope
 
         return [$doc, $imported];
     }
+
+    /**
+     * Wraps the exact signed request bytes in a SOAP 1.1 envelope. The request
+     * string is inserted unchanged, so the archived bytes and the bytes on the
+     * wire are identical.
+     */
+    public static function wrapString(string $requestXml): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8"?>'
+            . '<SOAP-ENV:Envelope xmlns:SOAP-ENV="' . self::NS . '">'
+            . '<SOAP-ENV:Header/>'
+            . '<SOAP-ENV:Body>' . $requestXml . '</SOAP-ENV:Body>'
+            . '</SOAP-ENV:Envelope>';
+    }
 }

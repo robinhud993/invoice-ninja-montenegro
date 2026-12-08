@@ -91,6 +91,9 @@ class Signer
             }
 
             $certificate = (string) $certNodes->item(0)->textContent;
+            $certificate = "-----BEGIN CERTIFICATE-----\n"
+                . chunk_split(trim($certificate), 64, "\n")
+                . "-----END CERTIFICATE-----\n";
 
             $verifier = new XMLSecurityDSig();
             $signature = $verifier->locateSignature($doc);

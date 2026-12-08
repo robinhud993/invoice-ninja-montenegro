@@ -297,6 +297,7 @@ Route::group(['middleware' => ['throttle:api', 'token_auth', 'valid_json','local
     Route::post('einvoice/montenegro/register_tcr', [MontenegroFiscalizationController::class, 'registerTcr'])->name('einvoice.montenegro.register_tcr');
     Route::post('einvoice/montenegro/cash_deposit', [MontenegroFiscalizationController::class, 'cashDeposit'])->name('einvoice.montenegro.cash_deposit');
     Route::get('einvoice/montenegro/export', [MontenegroFiscalizationController::class, 'export'])->name('einvoice.montenegro.export');
+    Route::get('einvoice/montenegro/export_proof', [MontenegroFiscalizationController::class, 'exportProof'])->name('einvoice.montenegro.export_proof');
     Route::get('einvoice/montenegro/fiscal_logs', [MontenegroFiscalizationController::class, 'fiscalLogs'])->name('einvoice.montenegro.fiscal_logs');
     Route::get('einvoice/montenegro/fiscal_logs/export', [MontenegroFiscalizationController::class, 'exportFiscalLogs'])->name('einvoice.montenegro.fiscal_logs.export');
     Route::get('einvoice/montenegro/report', [MontenegroFiscalizationController::class, 'report'])->name('einvoice.montenegro.report');

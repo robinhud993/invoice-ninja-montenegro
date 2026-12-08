@@ -16,6 +16,7 @@ use RuntimeException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * MontenegroFiscalLog
@@ -157,6 +158,11 @@ class MontenegroFiscalLog extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    public function exchange(): HasOne
+    {
+        return $this->hasOne(MontenegroFiscalExchange::class, 'montenegro_fiscal_log_id');
     }
 
     public function isSent(): bool

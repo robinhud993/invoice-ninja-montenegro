@@ -13,6 +13,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
+use App\Models\Credit;
+use App\Models\Invoice;
 use App\Models\MontenegroCashDeposit;
 use App\Models\MontenegroEnu;
 use App\Models\MontenegroFiscalLog;
@@ -24,6 +26,7 @@ use App\Http\Requests\EInvoice\Montenegro\DisconnectRequest;
 use App\Http\Requests\EInvoice\Montenegro\RegisterTcrRequest;
 use App\Http\Requests\EInvoice\Montenegro\CashDepositRequest;
 use App\Http\Requests\EInvoice\Montenegro\ExportRequest;
+use App\Http\Requests\EInvoice\Montenegro\FiscalExchangeExportRequest;
 use App\Http\Requests\EInvoice\Montenegro\SaveEnuRequest;
 use App\Http\Requests\EInvoice\Montenegro\DeleteEnuRequest;
 use App\Http\Requests\EInvoice\Montenegro\FiscalLogListRequest;
@@ -32,6 +35,7 @@ use App\Http\Requests\EInvoice\Montenegro\FiscalReportRequest;
 use App\Services\EDocument\Standards\Montenegro\CashDeposit;
 use App\Services\EDocument\Standards\Montenegro\TcrRegistration;
 use App\Services\EDocument\Standards\Montenegro\MontenegroExporter;
+use App\Services\EDocument\Standards\Montenegro\MontenegroExchangeExporter;
 use App\Services\EDocument\Standards\Montenegro\MontenegroFiscalLogExporter;
 use App\Services\EDocument\Standards\Montenegro\MontenegroFiscalReport;
 use App\Services\EDocument\Standards\Montenegro\Certificate;
@@ -341,6 +345,77 @@ class MontenegroFiscalizationController extends BaseController
             $result = (new MontenegroExporter($company))->export($invoices, $subseq);
         } catch (\Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->download($result['path'], basename($result['path']))->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Exports the proof archive: the exact signed request and the raw CIS
+     * response for every exchange that received a JIKR. Scoped to the company
+     * and restricted to admins by FiscalExchangeExportRequest.
+     */
+    public function exportProof(FiscalExchangeExportRequest $request)
+    {
+        /** @var \App\Models\User $user */
+        $user = auth()->user();
+        $company = $user->company();
+
+        if (! $company->montenegroEnabled()) {
+            return response()->json(['message' => 'Montenegro fiscalization is not enabled.'], 422);
+        }
+
+        $invoiceId = null;
+
+        if ($request->filled('invoice_id')) {
+            $decoded = $this->decodePrimaryKey((string) $request->input('invoice_id'));
+
+            if (! is_numeric($decoded) || ! Invoice::query()
+                ->where('company_id', $company->id)
+                ->where('is_deleted', false)
+                ->whereKey((int) $decoded)
+                ->exists()) {
+                return response()->json(['message' => 'The invoice could not be found.'], 404);
+            }
+
+            $invoiceId = (int) $decoded;
+        }
+
+        $creditId = null;
+
+        if ($request->filled('credit_id')) {
+            $decoded = $this->decodePrimaryKey((string) $request->input('credit_id'));
+
+            if (! is_numeric($decoded) || ! Credit::query()
+                ->where('company_id', $company->id)
+                ->where('is_deleted', false)
+                ->whereKey((int) $decoded)
+                ->exists()) {
+                return response()->json(['message' => 'The credit could not be found.'], 404);
+            }
+
+            $creditId = (int) $decoded;
+        }
+
+        $exporter = new MontenegroExchangeExporter(
+            company: $company,
+            from: $request->filled('date_from') ? Carbon::parse((string) $request->input('date_from'))->startOfDay() : null,
+            to: $request->filled('date_to') ? Carbon::parse((string) $request->input('date_to'))->endOfDay() : null,
+            invoiceId: $invoiceId,
+            creditId: $creditId,
+            limit: (int) $request->input('limit', 1000),
+        );
+
+        try {
+            $result = $exporter->export();
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        if ($result['exported'] === 0) {
+            @unlink($result['path']);
+
+            return response()->json(['message' => 'No fiscal exchanges were found to export.'], 422);
         }
 
         return response()->download($result['path'], basename($result['path']))->deleteFileAfterSend(true);

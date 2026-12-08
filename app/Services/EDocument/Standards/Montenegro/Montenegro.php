@@ -72,6 +72,16 @@ class Montenegro extends AbstractService
 
     private ?string $signedEnvelope = null;
 
+    /**
+     * The exact signed RegisterInvoiceRequest bytes, without the SOAP envelope.
+     * These are the bytes placed inside the envelope and archived for proof.
+     */
+    private ?string $signedRequestBody = null;
+
+    private ?string $rawResponseBody = null;
+
+    private ?int $httpStatus = null;
+
     private string $requestUuid;
 
     private string $issueDateTime;
@@ -218,6 +228,10 @@ class Montenegro extends AbstractService
 
         $this->signedEnvelope = $envelope->saveXML() ?: null;
 
+        $this->signedRequestBody = $this->signedEnvelope !== null
+            ? $this->extractSignedRequest($this->signedEnvelope)
+            : null;
+
         $this->assertSendable();
 
         $this->built = true;
@@ -318,6 +332,26 @@ class Montenegro extends AbstractService
     }
 
     /**
+     * Extracts the exact bytes of the signed request element from the SOAP
+     * envelope. The signature was created in this namespace context, and the
+     * extracted substring is what the CIS receives inside the envelope.
+     */
+    private function extractSignedRequest(string $envelope): ?string
+    {
+        $bodyStart = strpos($envelope, '<SOAP-ENV:Body>');
+        $bodyEnd = strpos($envelope, '</SOAP-ENV:Body>');
+
+        if ($bodyStart === false || $bodyEnd === false) {
+            return null;
+        }
+
+        $start = $bodyStart + strlen('<SOAP-ENV:Body>');
+        $request = trim(substr($envelope, $start, $bodyEnd - $start));
+
+        return $request === '' ? null : $request;
+    }
+
+    /**
      * Local enforcement of the CIS limits from specification 3.4, so a request
      * that would be rejected (errors 1 and 11) is not sent at all.
      */
@@ -370,6 +404,28 @@ class Montenegro extends AbstractService
     public function getEnvelope(): ?string
     {
         return $this->signedEnvelope;
+    }
+
+    /**
+     * Exact signed request bytes placed inside the SOAP envelope, without the
+     * envelope itself. This is what the proof archive stores.
+     */
+    public function getSignedRequestBody(): ?string
+    {
+        return $this->signedRequestBody;
+    }
+
+    /**
+     * Raw HTTP response body from the last send(), before XML parsing.
+     */
+    public function getRawResponseBody(): ?string
+    {
+        return $this->rawResponseBody;
+    }
+
+    public function getHttpStatus(): ?int
+    {
+        return $this->httpStatus;
     }
 
     public function getIkof(): ?Ikof
@@ -519,6 +575,9 @@ class Montenegro extends AbstractService
         );
 
         $raw = $client->send($this->signedEnvelope);
+
+        $this->rawResponseBody = $raw['body'];
+        $this->httpStatus = $raw['status'];
 
         return (new ResponseProcessor())->process($raw['body'], $raw['status']);
     }
