@@ -204,6 +204,7 @@ use App\Listeners\Activity\VendorUpdatedActivity;
 use App\Listeners\Contact\UpdateContactLastLogin;
 use App\Listeners\Invoice\InvoiceDeletedActivity;
 use App\Listeners\Payment\PaymentBalanceActivity;
+use App\Listeners\Payment\MontenegroPaymentFiscalization;
 use App\Listeners\Payment\ReconcilePaymentApplicationDateChange;
 use App\Listeners\Payment\PaymentEmailedActivity;
 use App\Listeners\Quote\QuoteCreatedNotification;
@@ -369,6 +370,7 @@ class EventServiceProvider extends ServiceProvider
             PaymentCreatedActivity::class,
             PaymentNotification::class,
             PaymentBalanceActivity::class,
+            MontenegroPaymentFiscalization::class,
         ],
         PaymentApplicationDateChanged::class => [
             ReconcilePaymentApplicationDateChange::class,

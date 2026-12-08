@@ -36,6 +36,9 @@ class InvoiceBackup implements Castable
      * @param string|null $e_invoice_cleared_at The first timestamp when Storecove reported the e-invoice as cleared.
      * @param string|null $advance_iic The IKOF of the advance invoice applied to this invoice.
      * @param float $advance_amount The advance amount already paid, reported as a separate ADVANCE PayMethod.
+     * @param float|null $advance_fiscal_amount The amount received when a partial advance invoice was fiscalized.
+     * @param string|null $advance_invoice_id The hashed id of the advance invoice applied to this invoice.
+     * @param string|null $advance_corrective_id The hashed id of the corrective invoice that reduces the advance.
      * @param string|null $tcr_code The ENU (TCR) that issued this invoice, overriding the company default.
      * @param string|null $business_unit_code The business unit code of the issuing ENU.
      * @param string|null $operator_code The operator code of the issuing ENU.
@@ -55,6 +58,9 @@ class InvoiceBackup implements Castable
         public ?string $e_invoice_cleared_at = null,
         public ?string $advance_iic = null,
         public float $advance_amount = 0,
+        public ?float $advance_fiscal_amount = null,
+        public ?string $advance_invoice_id = null,
+        public ?string $advance_corrective_id = null,
         public ?string $tcr_code = null,
         public ?string $business_unit_code = null,
         public ?string $operator_code = null,
@@ -86,6 +92,9 @@ class InvoiceBackup implements Castable
             e_invoice_cleared_at: $data['e_invoice_cleared_at'] ?? null,
             advance_iic: $data['advance_iic'] ?? null,
             advance_amount: (float) ($data['advance_amount'] ?? 0),
+            advance_fiscal_amount: isset($data['advance_fiscal_amount']) ? (float) $data['advance_fiscal_amount'] : null,
+            advance_invoice_id: $data['advance_invoice_id'] ?? null,
+            advance_corrective_id: $data['advance_corrective_id'] ?? null,
             tcr_code: $data['tcr_code'] ?? null,
             business_unit_code: $data['business_unit_code'] ?? null,
             operator_code: $data['operator_code'] ?? null,

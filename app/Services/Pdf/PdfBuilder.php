@@ -1436,7 +1436,7 @@ class PdfBuilder
      */
     private function whitelabelLogoSource(): string
     {
-        return $this->service->company->account->isPaid()
+        return $this->service->company->account->isPaid() || config('ninja.pdf_offline')
             ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
             : '$invoiceninja.whitelabel';
     }

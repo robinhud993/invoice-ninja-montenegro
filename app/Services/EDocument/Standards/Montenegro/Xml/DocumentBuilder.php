@@ -16,6 +16,7 @@ use App\Models\Invoice;
 use App\Models\Credit;
 use DOMDocument;
 use DOMElement;
+use RuntimeException;
 use App\Services\EDocument\Standards\Montenegro\FiscalSettings;
 use App\Services\EDocument\Standards\Montenegro\InvoiceTotals;
 use App\Services\EDocument\Standards\Montenegro\CorrectiveReference;
@@ -127,9 +128,16 @@ class DocumentBuilder
             $invoice->setAttribute('Note', $note);
         }
 
-        // TotPriceToPay differs from TotPrice only when part of the invoice is
-        // already settled (specification 3.7.1.21).
-        $outstanding = Money::round((float) $this->invoice->amount - (float) $this->invoice->paid_to_date);
+        // TotPriceToPay is the amount the buyer still has to pay. It is
+        // informative and does not change TotPrice or the PayMethods, which
+        // always describe the full invoice. The ledger balance includes earlier
+        // payments and credits; fall back to the arithmetic value for rows whose
+        // balance has not been recalculated yet.
+        $outstanding = Money::round((float) ($this->invoice->balance ?? 0));
+
+        if ($outstanding <= 0.0) {
+            $outstanding = Money::round((float) $this->invoice->amount - (float) $this->invoice->paid_to_date);
+        }
 
         if ($outstanding > 0.0 && abs($outstanding - $totals->total) > 0.001) {
             $invoice->setAttribute('TotPriceToPay', Money::decimal($outstanding));
@@ -213,7 +221,8 @@ class DocumentBuilder
 
         // An advance already paid is reported as its own ADVANCE method, the
         // remainder is settled with the configured method. The methods must sum
-        // to the invoice total.
+        // to the invoice total. A partial payment is not a pay method of the
+        // invoice; it only affects the informative TotPriceToPay attribute.
         $advance = (float) ($this->invoice->backup->advance_amount ?? 0);
 
         // The PayMethod list may not contain duplicate types, so when the
@@ -234,9 +243,13 @@ class DocumentBuilder
             // the IIC of the advance invoice it settles.
             $advanceIic = (string) ($this->invoice->backup->advance_iic ?? '');
 
-            if ($advanceIic !== '') {
-                $advanceMethod->setAttribute('AdvIIC', $advanceIic);
+            if ($advanceIic === '') {
+                throw new RuntimeException(
+                    'Montenegro fiscalization: an advance amount is linked but no advance IIC is stored.'
+                );
             }
+
+            $advanceMethod->setAttribute('AdvIIC', $advanceIic);
 
             $payMethods->appendChild($advanceMethod);
         }

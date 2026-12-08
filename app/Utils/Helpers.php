@@ -409,9 +409,15 @@ class Helpers
      */
     public static function resolveFont(string $font = 'Arial'): array
     {
-        return $font
-            ? ['name' => str_replace('_', ' ', $font), 'url' => sprintf('https://fonts.googleapis.com/css2?family=%s&display=swap', str_replace('_', '+', $font))]
-            : ['name' => 'Arial', 'url' => ''];
+        if (! $font) {
+            return ['name' => 'Arial', 'url' => ''];
+        }
+
+        $url = config('ninja.pdf_offline')
+            ? ''
+            : sprintf('https://fonts.googleapis.com/css2?family=%s&display=swap', str_replace('_', '+', $font));
+
+        return ['name' => str_replace('_', ' ', $font), 'url' => $url];
     }
 
     /**

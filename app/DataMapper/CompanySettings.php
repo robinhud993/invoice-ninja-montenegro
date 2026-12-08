@@ -509,6 +509,8 @@ class CompanySettings extends BaseSettings
 
     public $montenegro_auto_fiscalize = true;
 
+    public $montenegro_fiscalize_on_payment = false;
+
     public $montenegro_require_buyer_tin = true;
 
     public $montenegro_simplified_invoice = false;
@@ -641,6 +643,7 @@ class CompanySettings extends BaseSettings
         'montenegro_advance_marker'          => 'string',
         'montenegro_reverse_charge'          => 'bool',
         'montenegro_auto_fiscalize'          => 'bool',
+        'montenegro_fiscalize_on_payment'    => 'bool',
         'montenegro_require_buyer_tin'       => 'bool',
             'montenegro_simplified_invoice'      => 'bool',
             'montenegro_bank_account'            => 'string',

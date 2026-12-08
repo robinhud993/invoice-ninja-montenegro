@@ -434,6 +434,11 @@
                 <documentation>Total price of the invoice including VAT.</documentation>
             </annotation>
         </attribute>
+        <attribute name="TotPriceToPay" type="me:DecimalSType" use="optional" >
+            <annotation>
+                <documentation>Total price that customer pays.</documentation>
+            </annotation>
+        </attribute>
         <attribute name="OperatorCode" type="me:RegistrationCodeSType" use="required" >
             <annotation>
                 <documentation>Reference to the operator who is operating on TCR. Value represents code of the operator.</documentation>

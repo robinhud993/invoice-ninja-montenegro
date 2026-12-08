@@ -48,6 +48,7 @@ use App\Repositories\SchedulerRepository;
 use App\Services\PdfMaker\BatchPdfService;
 use App\Services\PdfMaker\PdfMerge;
 use App\Services\Template\TemplateAction;
+use App\Services\EDocument\Standards\Montenegro\AdvanceCorrection;
 use App\Services\EDocument\Standards\Montenegro\Enums\DocumentKind;
 use App\Transformers\InvoiceTransformer;
 use App\Transformers\PurchaseOrderTransformer;
@@ -860,12 +861,25 @@ class InvoiceController extends BaseController
                     break;
                 }
 
-                $document_kind = DocumentKind::tryFrom(strtolower((string) request()->input('kind', DocumentKind::CREATE->value)))
-                    ?? DocumentKind::CREATE;
+                $kind_input = request()->input('kind');
+
+                $document_kind = ($kind_input === null || $kind_input === '')
+                    ? null
+                    : (DocumentKind::tryFrom(strtolower((string) $kind_input)) ?? DocumentKind::CREATE);
+
+                $effective_kind = $document_kind
+                    ?? ($invoice->montenegroIsAdvance() ? DocumentKind::ADVANCE : DocumentKind::CREATE);
+
+                if ($effective_kind === DocumentKind::ADVANCE && (float) $invoice->paid_to_date <= 0) {
+                    if (! $bulk) {
+                        return $this->errorResponse(['message' => 'An advance invoice requires a received payment before it can be fiscalized.'], 400);
+                    }
+                    break;
+                }
 
                 $corrective = null;
 
-                if ($document_kind->requiresOriginal()) {
+                if ($document_kind !== null && $document_kind->requiresOriginal()) {
                     $reference = $invoice->montenegroCorrectiveReference();
 
                     if ($reference === null) {
@@ -879,7 +893,7 @@ class InvoiceController extends BaseController
                     $corrective = $reference;
                 }
 
-                $invoice->service()->sendMontenegro(null, $document_kind->value, $corrective);
+                $invoice->service()->sendMontenegro(null, $document_kind?->value, $corrective);
 
                 if (! $bulk) {
                     return $this->itemResponse($invoice->fresh());
@@ -958,6 +972,27 @@ class InvoiceController extends BaseController
 
                 if (! $bulk) {
                     return $this->itemResponse($invoice->fresh());
+                }
+                break;
+            case 'correct_advance':
+                if (! $invoice->company->montenegroEnabled()) {
+                    if (! $bulk) {
+                        return $this->errorResponse(['message' => ctrans('texts.action_unavailable', ['action' => $action])], 400);
+                    }
+                    break;
+                }
+
+                try {
+                    $corrective = (new AdvanceCorrection($invoice))->run();
+                } catch (\Throwable $e) {
+                    if (! $bulk) {
+                        return $this->errorResponse(['message' => $e->getMessage()], 400);
+                    }
+                    break;
+                }
+
+                if (! $bulk) {
+                    return $this->itemResponse($corrective);
                 }
                 break;
             case 'download':

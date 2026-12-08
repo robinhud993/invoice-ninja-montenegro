@@ -122,6 +122,7 @@ class MontenegroFiscalizationController extends BaseController
             'montenegro_test_mode' => 'test_mode',
             'montenegro_reverse_charge' => 'reverse_charge',
             'montenegro_auto_fiscalize' => 'auto_fiscalize',
+            'montenegro_fiscalize_on_payment' => 'fiscalize_on_payment',
             'montenegro_require_buyer_tin' => 'require_buyer_tin',
             'montenegro_simplified_invoice' => 'simplified_invoice',
         ];
@@ -626,6 +627,7 @@ class MontenegroFiscalizationController extends BaseController
                 'payment_method' => $fiscal->defaultPaymentMethod()->value,
                 'advance_marker' => $fiscal->advanceMarker(),
                 'auto_fiscalize' => $fiscal->autoFiscalize(),
+                'fiscalize_on_payment' => $fiscal->fiscalizeOnPayment(),
                 'require_buyer_tin' => $fiscal->requireBuyerTin(),
                 'simplified_invoice' => $fiscal->simplifiedInvoice(),
             ],

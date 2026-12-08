@@ -22,6 +22,14 @@ x-app-base: &app-base
         - backend
     restart: unless-stopped
     init: true
+    # Blackhole hosts for remote PDF assets (Google Fonts, whitelabel logo).
+    # When DNS for them fails, Chromium blocks ~40s per PDF until its network
+    # stack gives up; instant connection refused on 127.0.0.1 removes that wait
+    # as defense in depth even if a template hardcodes a remote asset.
+    extra_hosts:
+        - "fonts.googleapis.com:127.0.0.1"
+        - "fonts.gstatic.com:127.0.0.1"
+        - "invoicing.co:127.0.0.1"
 
 services:
     db:

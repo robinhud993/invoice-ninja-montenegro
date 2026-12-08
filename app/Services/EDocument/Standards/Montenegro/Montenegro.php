@@ -45,7 +45,8 @@ use App\Services\EDocument\Standards\Montenegro\Xml\Signer;
  *
  * Supports the four requested operations through DocumentKind:
  *   - CREATE  : regular fiscalization
- *   - ADVANCE : advance (avans) invoice, paid by ADVANCE
+ *   - ADVANCE : advance (avans) invoice, InvType ADVANCE, settled by the
+ *               configured payment method
  *   - CREDIT / CORRECTIVE / DEBIT : storno and corrective invoices referencing the original IIC
  *   - BADDEBT : bad debt declaration referencing the original IIC
  *
@@ -59,6 +60,13 @@ class Montenegro extends AbstractService
     private ?Certificate $certificate = null;
 
     private ?InvoiceTotals $totals = null;
+
+    /**
+     * Transient invoice used only to build a partial advance document. It is
+     * never saved. The original invoice keeps the full amount and the fiscal
+     * log references the original row.
+     */
+    private ?Invoice $fiscal_invoice = null;
 
     private ?Ikof $ikof = null;
 
@@ -129,16 +137,17 @@ class Montenegro extends AbstractService
         $this->corrective = $corrective;
         $this->subseq = $subseq;
 
+        $this->fiscal_invoice = $kind === DocumentKind::ADVANCE && $this->invoice instanceof Invoice
+            ? $this->resolveAdvanceInvoice()
+            : null;
+
         if ($issueDateTime !== null && $issueDateTime !== '') {
             $this->issueDateTime = $issueDateTime;
         }
 
-        if ($kind === DocumentKind::ADVANCE) {
-            // Specification Table 90: the ADVANCE pay method is a non-cash
-            // method, so an advance invoice is not a cash invoice.
-            $paymentMethod = PaymentMethod::ADVANCE;
-        }
-
+        // The advance invoice records how the advance was actually paid
+        // (ACCOUNT, CARD, BANKNOTE, and so on). The ADVANCE pay method is
+        // reported on the final invoice that settles the advance.
         $this->paymentMethod = $paymentMethod ?? $this->settings->defaultPaymentMethod();
         $this->invoiceType = $invoiceType ?? $this->paymentMethod->invoiceType();
         $this->badDebt = $kind === DocumentKind::BADDEBT;
@@ -158,7 +167,7 @@ class Montenegro extends AbstractService
             );
         }
 
-        $this->totals = (new InvoiceTotalsCalculator($this->invoice))->calculate();
+        $this->totals = (new InvoiceTotalsCalculator($this->documentInvoice()))->calculate();
 
         if ($ordinal !== null && $ordinal > 0) {
             $this->ordinal = $ordinal;
@@ -186,7 +195,7 @@ class Montenegro extends AbstractService
             ? new Ikof($iic, $iicSignature, $payload)
             : Ikof::generate($payload, $this->certificate->privateKey);
 
-        $document = (new DocumentBuilder($this->invoice, $this->settings))->build(
+        $document = (new DocumentBuilder($this->documentInvoice(), $this->settings))->build(
             totals: $this->totals,
             iic: $this->ikof->iic,
             iicSignature: $this->ikof->signature,
@@ -214,6 +223,98 @@ class Montenegro extends AbstractService
         $this->built = true;
 
         return $this;
+    }
+
+    private function documentInvoice(): Invoice|Credit
+    {
+        return $this->fiscal_invoice ?? $this->invoice;
+    }
+
+    /**
+     * A partial advance invoice is fiscalized for the amount actually received,
+     * not for the full invoice total. The original invoice is never modified.
+     */
+    private function resolveAdvanceInvoice(): ?Invoice
+    {
+        $full_total = Money::round((new InvoiceTotalsCalculator($this->invoice))->calculate()->total);
+
+        if ($full_total <= 0.0) {
+            throw new RuntimeException('Montenegro fiscalization: the advance invoice has no positive total.');
+        }
+
+        $snapshot = $this->invoice->backup->advance_fiscal_amount ?? null;
+        $amount = $snapshot !== null ? (float) $snapshot : (float) $this->invoice->paid_to_date;
+        $amount = Money::round(min(max($amount, 0.0), $full_total));
+
+        if ($amount <= 0.0) {
+            throw new RuntimeException(
+                'Montenegro fiscalization: an advance invoice requires a received payment before it can be fiscalized.'
+            );
+        }
+
+        if (abs($amount - $full_total) <= 0.001) {
+            return null;
+        }
+
+        return $this->scaledInvoice($amount, $full_total);
+    }
+
+    /**
+     * Builds a transient invoice whose line items and totals are scaled to the
+     * received advance amount while the unit prices stay unchanged.
+     */
+    private function scaledInvoice(float $fiscal_amount, float $full_total): Invoice
+    {
+        $scale = $fiscal_amount / $full_total;
+
+        $invoice = clone $this->invoice;
+        $invoice->setRelation('client', $this->invoice->client);
+        $invoice->setRelation('company', $this->invoice->company);
+
+        $items = [];
+        $running = 0.0;
+
+        foreach (($this->invoice->line_items ?? []) as $item) {
+            $quantity = (float) ($item->quantity ?? 0);
+            $line_total = (float) ($item->line_total ?? (($item->cost ?? 0) * $quantity));
+            $tax_amount = (float) ($item->tax_amount ?? 0);
+            $unit_net = $quantity != 0.0 ? abs($line_total / $quantity) : abs((float) ($item->cost ?? 0));
+
+            $copy = clone $item;
+            $copy->quantity = $quantity * $scale;
+            $copy->cost = $unit_net;
+            $copy->discount = 0;
+            $copy->is_amount_discount = true;
+            $copy->line_total = Money::round($line_total * $scale);
+            $copy->tax_amount = Money::round($tax_amount * $scale);
+            $copy->gross_line_total = Money::round($copy->line_total + $copy->tax_amount);
+
+            $items[] = $copy;
+            $running += $copy->line_total + $copy->tax_amount;
+        }
+
+        // Keep the fiscal total exactly equal to the amount received. At most
+        // this moves one cent between the net and tax split of the last line.
+        $delta = Money::round($fiscal_amount - $running);
+
+        if (abs($delta) >= 0.01 && $items !== []) {
+            $last = $items[array_key_last($items)];
+            $last->line_total = Money::round($last->line_total + $delta);
+            $last->gross_line_total = Money::round($last->line_total + $last->tax_amount);
+        }
+
+        $invoice->line_items = $items;
+        $invoice->discount = 0;
+        $invoice->is_amount_discount = true;
+        $invoice->custom_surcharge1 = 0;
+        $invoice->custom_surcharge2 = 0;
+        $invoice->custom_surcharge3 = 0;
+        $invoice->custom_surcharge4 = 0;
+        $invoice->amount = $fiscal_amount;
+        $invoice->balance = 0;
+        $invoice->paid_to_date = $fiscal_amount;
+
+        return $invoice;
     }
 
     /**

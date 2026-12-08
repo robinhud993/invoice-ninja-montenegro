@@ -229,7 +229,7 @@ Supported document kinds:
 | Kind | Meaning |
 | --- | --- |
 | `create` | Regular invoice fiscalization. |
-| `advance` | Advance (avans) invoice, paid by the ADVANCE pay method. |
+| `advance` | Advance (avans) invoice, `InvType=ADVANCE`, using the configured settlement method. |
 | `corrective` | Corrective invoice referencing the original document. |
 | `credit` | Storno or credit note referencing the original document. |
 | `debit` | Debit note referencing the original document. |
@@ -251,7 +251,7 @@ All endpoints are under `http://localhost:9080/api/v1`.
 | GET | `einvoice/montenegro/fiscal_logs` | Paginated fiscal journal. |
 | GET | `einvoice/montenegro/fiscal_logs/export` | Fiscal journal as CSV or JSON. |
 | GET | `einvoice/montenegro/report` | Aggregated fiscalization reporting. |
-| GET | `invoices/{invoice}/{action}` | Invoice actions: `fiscalize`, `set_enu`, `link_advance`. |
+| GET | `invoices/{invoice}/{action}` | Invoice actions: `fiscalize`, `set_enu`, `link_advance`, `correct_advance`. |
 
 `{invoice}` is the hashed invoice id (the `hashed_id` field returned by the API).
 
@@ -269,13 +269,14 @@ Configuration lives on the company settings bag and is written through the `setu
 | `operator_code` | `montenegro_operator_code` | empty | CIS assigned operator code, same format. |
 | `software_code` | `montenegro_software_code` | empty | CIS assigned software code, same format. |
 | `maintainer_code` | `montenegro_maintainer_code` | empty | Optional, max 10 characters. |
-| `is_in_vat` | `montenegro_is_in_vat` | `false` | Enables VAT reporting. It is also inferred true when the company has a `vat_number`. |
+| `is_in_vat` | `montenegro_is_in_vat` | `false` | Enables VAT reporting. The explicit switch must match the Tax Administration record. |
 | `test_mode` | `montenegro_test_mode` | `true` | Sends to the test CIS endpoint. Set false for production. |
 | `invoice_type` | `montenegro_invoice_type` | `NONCASH` | `CASH` or `NONCASH` default for regular invoices. |
 | `payment_method` | `montenegro_payment_method` | `ACCOUNT` | Default EFI pay method. See the enum list below. |
 | `advance_marker` | `montenegro_advance_marker` | `ADVANCE` | Marker read from the invoice `custom_value1` to flag an advance. |
 | `reverse_charge` | `montenegro_reverse_charge` | `false` | Reverse charge flag. |
 | `auto_fiscalize` | `montenegro_auto_fiscalize` | `true` | Fiscalize automatically when an invoice or credit is sent. |
+| `fiscalize_on_payment` | `montenegro_fiscalize_on_payment` | `false` | Fiscalize a CASH invoice when its first positive payment is applied. |
 | `require_buyer_tin` | `montenegro_require_buyer_tin` | `true` | Rejects non-cash fiscalization without a buyer tax number. |
 | `simplified_invoice` | `montenegro_simplified_invoice` | `false` | Legacy flag, no longer emitted (removed in v5 on 1.10.2021). |
 | `bank_account` | `montenegro_bank_account` | empty | Bank account reported as `BankAccNum` and on `ACCOUNT` pay methods as `BankAcc`. |
@@ -372,6 +373,8 @@ curl -X POST "http://localhost:9080/api/v1/einvoice/montenegro/register_tcr" \
 
 When `montenegro_auto_fiscalize` is true (the default), issuing an invoice or sending a credit note queues fiscalization automatically. The job runs on the `worker` service through Redis. An invoice marked as an advance is automatically fiscalized as `advance`.
 
+When `montenegro_fiscalize_on_payment` is true, a CASH invoice is fiscalized when its first positive payment is applied, even if `montenegro_auto_fiscalize` is disabled. This aligns the fiscal timestamp with the cash receipt instead of the email send. It is invoice-level timing: the invoice is fiscalized once, and later instalments find the existing fiscal record. It is not a separate fiscal receipt per instalment.
+
 ### Manual
 
 Use the invoice action endpoint. `{invoice}` is the hashed invoice id.
@@ -426,14 +429,40 @@ An invoice is treated as an advance when either:
 - `backup.document_type` is `ADVANCE`, or
 - the invoice `custom_value1` equals the configured `advance_marker` (default `ADVANCE`, case insensitive).
 
-Fiscalize it with `kind=advance` (or rely on automatic fiscalization, which detects the marker). When the final invoice is issued, link the fiscalized advance so it is reported as a separate ADVANCE pay method:
+The fiscal button and the API call without `kind` auto-detect the marker. With an explicit kind, use `kind=advance`. The advance invoice is sent with `InvType=ADVANCE` and the company's configured payment method, because that method records how the advance was actually received. The `ADVANCE` pay method is used on the final invoice that settles the advance.
+
+An advance invoice is fiscalized for the amount actually received (`paid_to_date`), not for the full invoice total. If no payment has been received, the action returns HTTP 400. The fiscal lines are a proportional copy of the invoice lines, so unit prices stay unchanged and `TotPrice` equals the received amount. The original invoice is not modified. The received amount is snapshotted in `backup.advance_fiscal_amount` when the document is queued, so a later payment cannot change the queued document.
+
+An advance invoice is fiscalized once. If the rest of the advance is received later, issue a new advance invoice for the remaining amount, or handle the remaining amount outside this invoice.
+
+When the final invoice is issued, link the fiscalized advance so it is reported as a separate ADVANCE pay method:
 
 ```bash
 curl "http://localhost:9080/api/v1/invoices/$FINAL_INVOICE/link_advance?advance_invoice_id=$ADVANCE_HASHED_ID" \
   -H "X-API-TOKEN: $TOKEN" -H "X-API-SECRET: $SECRET"
 ```
 
-Linking fails if the advance invoice has not been fiscalized yet (no JIKR). Linking stores `advance_iic` and `advance_amount` on the final invoice backup, and the amount is reported from a separate ADVANCE pay method.
+Link the advance before the final invoice is fiscalized. The action rejects the link when:
+
+- the advance invoice has not been fiscalized with kind `advance` and has no JIKR,
+- the advance is the same invoice or belongs to another company or client,
+- the final invoice is already fiscalized,
+- the advance has no positive amount.
+
+Linking stores `advance_iic`, `advance_amount` and `advance_invoice_id` on the final invoice backup. The applied amount is capped at the final invoice total; any unused part of the advance remains available for another invoice or a corrective. The final invoice then reports an `ADVANCE` pay method for the applied amount, with `AdvIIC`, and the configured method for the remainder.
+
+The full legal advance cycle also requires a corrective invoice that reduces the advance invoice by the delivered value after the final invoice is issued.
+
+### Correct the advance from the final invoice
+
+After the final invoice is fiscalized, create the corrective with the `correct_advance` action on the final invoice:
+
+```bash
+curl "http://localhost:9080/api/v1/invoices/$FINAL_INVOICE/correct_advance" \
+  -H "X-API-TOKEN: $TOKEN" -H "X-API-SECRET: $SECRET"
+```
+
+The action creates a negative replica of the final invoice, references the advance invoice through `CorrectiveInv`, and queues it as a `credit` corrective. The amount is the applied advance, capped at the final invoice total. The action is idempotent: the corrective id is stored on the final invoice backup and returned on repeat calls. It returns HTTP 400 when the final invoice is not fiscalized or has no linked advance.
 
 ## 12. Multiple ENUs
 
@@ -502,6 +531,12 @@ The EFI document builder reads a few existing custom fields. Keep this mapping i
 | Advance marker | Invoice `custom_value1` | Matches `advance_marker` to flag an advance invoice. |
 
 A non-cash invoice without a buyer tax number is rejected when `require_buyer_tin` is true. The buyer tax number is read from the client `vat_number`, then `id_number`.
+
+### Partial payments
+
+A partially paid non-advance invoice is still fiscalized for its full invoice total. The pay methods always sum to `TotPrice`; a payment already received is not represented as a pay method. The amount the buyer still has to pay is reported through the informative `TotPriceToPay` attribute, derived from the invoice balance. For an advance invoice the rule in section 11 applies instead: the fiscal document is issued for the amount actually received.
+
+Payments received after the invoice is issued do not create additional fiscal documents. When `montenegro_fiscalize_on_payment` is enabled, a CASH invoice is fiscalized on its first positive payment instead of at send time. This is still invoice-level fiscalization: later instalments find the existing fiscal record and do not create separate receipts.
 
 ## 15. Offline delivery, exports and retention
 

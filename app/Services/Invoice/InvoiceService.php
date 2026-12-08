@@ -21,6 +21,7 @@ use App\Models\Payment;
 use App\Models\PaymentHash;
 use App\Models\Subscription;
 use App\Models\CompanyGateway;
+use App\Models\MontenegroFiscalLog;
 use Illuminate\Support\Carbon;
 use App\Utils\Traits\MakesHash;
 use App\Jobs\Entity\CreateRawPdf;
@@ -33,7 +34,9 @@ use App\Libraries\Currency\Conversion\CurrencyApi;
 use App\Services\EDocument\Standards\Verifactu\SendToAeat;
 use App\Services\EDocument\Standards\Montenegro\Enums\DocumentKind;
 use App\Services\EDocument\Standards\Montenegro\Enums\SubseqDelivType;
+use App\Services\EDocument\Standards\Montenegro\InvoiceTotalsCalculator;
 use App\Services\EDocument\Standards\Montenegro\Jobs\SendToCis;
+use App\Services\EDocument\Standards\Montenegro\Support\Money;
 
 class InvoiceService
 {
@@ -841,6 +844,22 @@ class InvoiceService
             ? (DocumentKind::tryFrom($kind) ?? DocumentKind::CREATE)
             : ($this->invoice->montenegroIsAdvance() ? DocumentKind::ADVANCE : DocumentKind::CREATE);
 
+        // Snapshot the received advance amount when the document is first
+        // queued. The job may run later, after another payment, and must still
+        // produce the document for the amount that was current at dispatch.
+        if ($document_kind === DocumentKind::ADVANCE) {
+            $full_total = Money::round((new InvoiceTotalsCalculator($this->invoice))->calculate()->total);
+            $paid = Money::round((float) $this->invoice->paid_to_date);
+            $amount = Money::round(min(max($paid, 0.0), max($full_total, 0.0)));
+
+            $snapshot = $this->invoice->backup->advance_fiscal_amount;
+
+            if ($snapshot === null || ((float) $snapshot <= 0.0 && $amount > 0.0)) {
+                $this->invoice->backup->advance_fiscal_amount = $amount;
+                $this->invoice->saveQuietly();
+            }
+        }
+
         // Reuse the open fiscal record when one exists so the same ordinal, issue
         // date and IKOF are reused rather than reserving a new fiscal number.
         $open_log = $this->invoice->montenegro_fiscal_logs()->whereNull('jikr')->first();
@@ -886,19 +905,64 @@ class InvoiceService
      * Records the fiscal identity and amount of a fiscalized advance (avans)
      * invoice so the final invoice reports the advance as a separate ADVANCE
      * PayMethod.
+     *
+     * The advance must have been fiscalized with kind "advance", must belong to
+     * the same company and client, and cannot be the invoice itself. The amount
+     * applied to this invoice is capped at the invoice total; any unused part of
+     * the advance stays available for another invoice or a corrective.
      */
     public function linkMontenegroAdvance(Invoice $advance): self
     {
-        $log = $advance->montenegro_fiscal_logs()->whereNotNull('jikr')->first();
+        $log = $advance->montenegro_fiscal_logs()
+            ->whereNotNull('jikr')
+            ->where('kind', MontenegroFiscalLog::KIND_ADVANCE)
+            ->first();
 
         if ($log === null) {
-            throw new \RuntimeException('The advance invoice has not been fiscalized yet.');
+            throw new \RuntimeException('The advance invoice has not been fiscalized as an advance.');
+        }
+
+        if ($advance->id === $this->invoice->id) {
+            throw new \RuntimeException('An invoice cannot use itself as an advance.');
+        }
+
+        if ($advance->company_id !== $this->invoice->company_id) {
+            throw new \RuntimeException('The advance invoice belongs to a different company.');
+        }
+
+        if ($advance->client_id !== $this->invoice->client_id) {
+            throw new \RuntimeException('The advance invoice belongs to a different client.');
+        }
+
+        if (strlen((string) ($this->invoice->backup->guid ?? '')) > 0) {
+            throw new \RuntimeException('The invoice is already fiscalized.');
+        }
+
+        $invoice_total = Money::round((float) $this->invoice->amount);
+
+        if ($invoice_total <= 0.0) {
+            // Draft invoices created through the factory may not have the
+            // persisted amount populated yet. Use the same line-item total the
+            // fiscal document builder will use.
+            $invoice_total = Money::round((new InvoiceTotalsCalculator($this->invoice))->calculate()->total);
+        }
+
+        if ($invoice_total <= 0.0) {
+            throw new \RuntimeException('The invoice total must be positive to apply an advance.');
         }
 
         $state = $log->request_state ?? [];
+        $advance_total = Money::round((float) ($state['total'] ?? $advance->amount));
+
+        if ($advance_total <= 0.0) {
+            throw new \RuntimeException('The advance invoice total must be positive.');
+        }
+
+        $applied = Money::round(min($advance_total, $invoice_total));
 
         $this->invoice->backup->advance_iic = (string) $log->iic;
-        $this->invoice->backup->advance_amount = (float) ($state['total'] ?? $advance->amount);
+        $this->invoice->backup->advance_amount = $applied;
+        $this->invoice->backup->advance_invoice_id = $advance->hashed_id;
         $this->invoice->saveQuietly();
 
         return $this;

@@ -178,6 +178,7 @@ return [
     'snappdf_chromium_path' => env('SNAPPDF_CHROMIUM_PATH', false),
     'snappdf_chromium_arguments' => env('SNAPPDF_CHROMIUM_ARGUMENTS', false),
     'snappdf_virtual_time_budget' => (int) env('SNAPPDF_VIRTUAL_TIME_BUDGET', 10000),
+    'pdf_offline' => (bool) env('PDF_OFFLINE', false),
     'pdf_image_negative_cache_ttl' => (int) env('PDF_IMAGE_NEGATIVE_CACHE_TTL', 0),
     'v4_migration_version' => '4.5.35',
     'flutter_renderer' => env('FLUTTER_RENDERER', 'selfhosted-html'),

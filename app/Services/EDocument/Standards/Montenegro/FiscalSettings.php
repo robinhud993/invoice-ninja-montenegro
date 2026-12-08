@@ -38,6 +38,7 @@ use App\Services\EDocument\Standards\Montenegro\Enums\PaymentMethod;
  *  - montenegro_invoice_type        Default CASH or NONCASH for regular invoices
  *  - montenegro_payment_method      Default EFI payment method for regular invoices
  *  - montenegro_advance_marker      custom_value1 marker that flags an advance (avans) invoice
+ *  - montenegro_fiscalize_on_payment Fiscalize cash invoices when a payment is applied
  */
 class FiscalSettings
 {
@@ -53,6 +54,7 @@ class FiscalSettings
     public const SETTING_PAYMENT_METHOD = 'montenegro_payment_method';
     public const SETTING_ADVANCE_MARKER = 'montenegro_advance_marker';
     public const SETTING_AUTO_FISCALIZE = 'montenegro_auto_fiscalize';
+    public const SETTING_FISCALIZE_ON_PAYMENT = 'montenegro_fiscalize_on_payment';
     public const SETTING_REQUIRE_BUYER_TIN = 'montenegro_require_buyer_tin';
     public const SETTING_SIMPLIFIED_INVOICE = 'montenegro_simplified_invoice';
     public const SETTING_BANK_ACCOUNT = 'montenegro_bank_account';
@@ -181,6 +183,16 @@ class FiscalSettings
     public function autoFiscalize(): bool
     {
         return (bool) $this->company->getSetting(self::SETTING_AUTO_FISCALIZE);
+    }
+
+    /**
+     * When enabled, a CASH invoice is fiscalized when the first positive
+     * payment is applied, even if automatic fiscalization on send is disabled.
+     * This aligns the fiscal timestamp with the moment of cash payment.
+     */
+    public function fiscalizeOnPayment(): bool
+    {
+        return (bool) $this->company->getSetting(self::SETTING_FISCALIZE_ON_PAYMENT);
     }
 
     /**

@@ -68,7 +68,12 @@ class SendToCis implements ShouldQueue
         private ?string $payment_method = null,
         private ?int $log_id = null,
         private string $entity_type = 'invoice',
-    ) {}
+    ) {
+        // Dispatch only after the surrounding transaction commits. This prevents
+        // the CIS request from reading an invoice before its balance,
+        // paid_to_date or advance link has been persisted.
+        $this->afterCommit = true;
+    }
 
     public function backoff(): array
     {
